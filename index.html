@@ -440,6 +440,11 @@
   .xh-s .d{display:flex;justify-content:space-between;gap:10px;font-weight:700;font-size:14px}.xh-s .d span{font-weight:500;color:var(--muted);font-size:12.5px;text-align:right}
   .xh-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.xh-chips i{font-style:normal;font-weight:600;font-size:12.5px;background:var(--soft);border-radius:99px;padding:5px 11px}
   .xh-chips i.top{background:var(--orange-t);color:var(--orange-i)}
+  .bellbtn{position:relative;width:48px;height:48px;border-radius:50%;background:var(--card);box-shadow:0 2px 10px rgba(0,0,0,.08);display:grid;place-items:center}
+  .bellbtn svg{width:22px;height:22px}.bellbtn .bdg{position:absolute;top:-3px;right:-3px;min-width:20px;height:20px;border-radius:10px;padding:0 5px;background:#e11d48;color:#fff;font-size:11.5px;font-weight:800;display:grid;place-items:center;border:2px solid #fff}
+  .ntf-row{display:flex;gap:12px;align-items:center;width:100%;text-align:left;border:0;background:none;font:inherit;color:inherit;padding:13px 0;border-bottom:1px solid var(--line)}
+  .ntf-row:last-child{border-bottom:0}.ntf-row.new .nt{font-weight:800}.ntf-row .dot{width:9px;height:9px;border-radius:50%;background:#e11d48;flex:none}.ntf-row .dot.off{background:transparent}
+  .ntf-row .nt{font-size:14.5px}.ntf-row .ns{font-size:12.5px;color:var(--muted);margin-top:2px}
   .exlink{border:0;background:none;padding:0;margin:0;font:inherit;font-weight:700;color:inherit;text-align:left;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:4px;cursor:pointer}
   .grab{width:44px;height:5px;border-radius:99px;background:var(--line);margin:0 auto 20px}
   .sheetbox h2{font-size:18px;font-weight:700}
@@ -503,6 +508,7 @@ var I={
   user:ic('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>'),
   plus:ic('<path d="M12 5v14M5 12h14"/>',2.6),
   back:ic('<path d="M15 5l-7 7 7 7"/>',2.6),
+  bell:ic('<path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9"/><path d="M10 20a2 2 0 0 0 4 0"/>',2.2),
   check:ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>',3),
   x:ic('<path d="M6 6l12 12M18 6L6 18"/>',2.4),
   trash:ic('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
@@ -819,12 +825,34 @@ function vForce(){
 }
 
 /* ---------- admin ---------- */
+/* ---------- trainer notifications: a client finished (or added) a workout ---------- */
+var NTF_KEY='fw_ntf_v1';
+function ntfT(l){return l.at||l.ts}
+function ntfSet(o){try{localStorage.setItem(NTF_KEY,JSON.stringify(o))}catch(e){}}
+function ntfGet(){var o=null;try{o=JSON.parse(localStorage.getItem(NTF_KEY))}catch(e){}
+  if(!o||!S.user||o.uid!==S.user.id){o={uid:S.user?S.user.id:'',seen:Date.now(),shown:Date.now()};ntfSet(o)}return o}
+function ntfList(){return DB.logs.filter(function(l){return userBy(l.cid)}).sort(function(a,b){return ntfT(b)-ntfT(a)})}
+function ntfUnread(){if(!S.user||S.user.role!=='admin')return 0;var o=ntfGet();return DB.logs.filter(function(l){return ntfT(l)>o.seen&&userBy(l.cid)}).length}
+function ntfBadge(){try{var n=ntfUnread();if(navigator.setAppBadge){if(n)navigator.setAppBadge(n);else navigator.clearAppBadge()}}catch(e){}}
+function ntfAlert(list){
+  if(!S.user||S.user.role!=='admin')return;var o=ntfGet();
+  var fresh=list.filter(function(l){return ntfT(l)>o.shown&&userBy(l.cid)}).sort(function(a,b){return ntfT(a)-ntfT(b)});
+  if(!fresh.length)return;o.shown=ntfT(fresh[fresh.length-1]);ntfSet(o);
+  var one=fresh.length===1?fresh[0]:null,u=one&&userBy(one.cid);
+  var title=one?u.name+' finished a workout':fresh.length+' workouts finished',body=one?one.name+' · '+setCount(one)+' sets · '+Math.max(1,one.dur||0)+' min':fresh.map(function(l){return userBy(l.cid).name}).filter(function(v,i,a){return a.indexOf(v)===i}).join(', ');
+  if(document.visibilityState==='visible'){toast(title+' – '+(one?one.name:'tap the bell'));try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}}
+  else if(window.Notification&&Notification.permission==='granted'&&navigator.serviceWorker){
+    navigator.serviceWorker.ready.then(function(r){r.showNotification(title,{body:body,tag:'fw-done-'+(one?one.id:Date.now()),icon:'icons/icon-192.png',badge:'icons/icon-192.png',vibrate:[120,60,120],data:{url:'./'}})}).catch(function(){});
+  }
+  ntfBadge();
+}
+window.__ntfAlert=function(l){ntfAlert(l)};
 function vAdminHome(){
   var cl=clients(),act=cl.filter(function(c){return c.active}),live=liveOf(),nud=cl.filter(isNudge),wk=weekCounts();
   var mx=Math.max.apply(null,wk.map(function(w){return w.n}).concat([1])),total=wk.reduce(function(a,w){return a+w.n},0),peak=wk.reduce(function(a,w,i){return w.n>wk[a].n?i:a},0);
   var recent=DB.logs.slice().sort(function(a,b){return b.ts-a.ts}).slice(0,5);
   var defpw=userBy('admin').pw===H_ADMIN;
-  return '<div class="top"><div><div class="eyebrow">'+new Date().toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'})+' · Trainer view</div><h1 class="hello">Hi, Coach</h1></div><button class="icon" style="width:48px;height:48px;border-radius:50%;background:var(--grad);color:#fff;font-weight:700" data-act="tab" data-arg="settings" aria-label="Settings">C</button></div>'+
+  return '<div class="top"><div><div class="eyebrow">'+new Date().toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'})+' · Trainer view</div><h1 class="hello">Hi, Coach</h1></div><div style="display:flex;gap:10px;align-items:center"><button class="bellbtn" data-act="ntfOpen" aria-label="Notifications'+(ntfUnread()?', '+ntfUnread()+' new':'')+'">'+I.bell+(ntfUnread()?'<span class="bdg">'+(ntfUnread()>99?'99+':ntfUnread())+'</span>':'')+'</button><button class="icon" style="width:48px;height:48px;border-radius:50%;background:var(--grad);color:#fff;font-weight:700" data-act="tab" data-arg="settings" aria-label="Settings">C</button></div></div>'+
   (defpw?'<div class="banner">'+I.key+'<div class="grow">You are still using the default password.</div><button class="btn sm" data-act="tab" data-arg="settings">Change</button></div>':'')+
   '<div class="btns2"><button class="btn" data-act="addClient">'+I.plus+'Add client</button><button class="btn ghost" data-act="assignAny">'+I.clip+'Assign program</button></div>'+
   '<div class="stats"><button class="stat" data-act="goFilter" data-arg="all"><div class="l">Clients</div><div class="v">'+act.length+'</div><div class="s">'+(cl.length-act.length?'of '+cl.length+' total':'all active')+'</div></button>'+
@@ -1216,6 +1244,13 @@ function drawSheet(){
     '<label class="lbl" for="nxn" style="margin-top:16px">Exercise name</label><div class="field"><input id="nxn" maxlength="40" placeholder="e.g. Cable Wood Chop" autocomplete="off" value="'+esc(s.name||'')+'"></div>'+
     '<label class="lbl" style="margin-top:18px">Muscle group</label><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">'+EXGROUPS.map(function(g){return '<button class="wktab'+(s.g===g?' on':'')+'" data-act="nxGrp" data-arg="'+g+'" aria-pressed="'+(s.g===g)+'">'+g+'</button>'}).join('')+'</div>'+
     '<div class="acts"><button class="btn ghost" data-act="nxBack">Back</button><button class="btn" data-act="nxSave">'+(s.target?'Create and add':'Create')+'</button></div>';
+  } else if(s.type==='ntf'){
+    var nl=ntfList().slice(0,40),perm=window.Notification?Notification.permission:'unsupported';
+    inner='<div class="xh-top"><div style="flex:1"><h2>Notifications</h2><div class="muted" style="font-size:12.5px;margin-top:2px">Workouts your clients finish</div></div><button class="icon" data-act="closeSheet" aria-label="Close">'+I.x+'</button></div>'+
+    (perm==='granted'?'<div class="banner" style="margin-top:14px"><div class="grow">Phone alerts are on. You get a notification when a client finishes while the app is open in the background.</div></div>'
+      :perm==='denied'?'<p class="muted" style="font-size:12.5px;margin-top:12px">Phone alerts are blocked in your browser settings for this app.</p>'
+      :perm==='unsupported'?'':'<button class="btn soft block" style="margin-top:14px" data-act="ntfAllow">'+I.bell+'Turn on phone alerts</button>')+
+    '<div class="card pad0" style="margin-top:16px;padding:0 16px">'+(nl.length?nl.map(function(l){var u=userBy(l.cid);return '<button class="ntf-row'+(ntfT(l)>s.prev?' new':'')+'" data-act="ntfGo" data-arg="'+u.id+'"><span class="dot'+(ntfT(l)>s.prev?'':' off')+'"></span>'+av(u)+'<div class="grow" style="min-width:0"><div class="nt">'+esc(u.name)+' finished '+esc(l.name)+'</div><div class="ns">'+Math.max(1,l.dur||0)+' min · '+setCount(l)+' sets · '+nf(volume(l))+' kg · '+esc(ago(ntfT(l)))+'</div></div></button>'}).join(''):'<div class="empty" style="padding:26px 0">No finished workouts yet.</div>')+'</div>';
   } else if(s.type==='exhist'){
     inner=exHistHtml(s);
   } else if(s.type==='preview'){
@@ -1266,7 +1301,7 @@ function drawSheet(){
     (d.source!=='template'&&d.ex.length?'<button class="chk'+(s.tpl?' on':'')+'" style="margin-top:22px" data-act="saveAsTpl"><span class="box">'+I.check+'</span><span style="flex:1;font-weight:600">Also save this as my template</span></button>':'')+
     '<div class="acts"><button class="btn ghost" data-act="closeSheet">Keep going</button><button class="btn" data-act="finishGo">Save workout</button></div>';
   }
-  box.innerHTML='<div class="ov'+(s.type==='exhist'?' full':'')+'" data-act="ovClose"><div class="sheetbox" role="dialog" aria-modal="true"><div class="grab"></div>'+inner+'</div></div>';
+  box.innerHTML='<div class="ov'+(s.type==='exhist'||s.type==='ntf'?' full':'')+'" data-act="ovClose"><div class="sheetbox" role="dialog" aria-modal="true"><div class="grab"></div>'+inner+'</div></div>';
 }
 function pickList(q){
   q=q.toLowerCase().trim();var all=allEx().filter(function(e){return !q||e[0].toLowerCase().indexOf(q)>=0||e[1].toLowerCase().indexOf(q)>=0});
@@ -1367,6 +1402,9 @@ var A={
   pickDo:function(a){var t=S.sheet.target;addExercise(t,a,groupOf(a));closeSheet();render()},
   pickCustom:function(a){A.newEx(a)},
   newEx:function(a){var q=(typeof a==='string'&&a)||($('#pq')&&$('#pq').value)||'';openSheet({type:'newex',target:S.sheet&&S.sheet.target,name:q.trim().replace(/\b\w/g,function(c){return c.toUpperCase()}),g:'',q:q});setTimeout(function(){var i=$('#nxn');if(i&&!i.value)i.focus()},60)},
+  ntfOpen:function(){var o=ntfGet();openSheet({type:'ntf',prev:o.seen});o.seen=Date.now();ntfSet(o);ntfBadge();render()},
+  ntfAllow:function(){if(!window.Notification)return;Notification.requestPermission().then(function(p){toast(p==='granted'?'Phone alerts are on':'Alerts were not allowed');if(S.sheet&&S.sheet.type==='ntf')drawSheet()})},
+  ntfGo:function(a){closeSheet();A.client(a)},
   exHist:function(a){openSheet({type:'exhist',name:a,m:null,sel:null})},
   exMet:function(a){S.sheet.m=a;S.sheet.sel=null;var b=$('#exChart');if(b)b.innerHTML=exChartBox(S.sheet)},
   exPt:function(a){S.sheet.sel=+a;var b=$('#exChart');if(b)b.innerHTML=exChartBox(S.sheet)},
@@ -1446,7 +1484,7 @@ var A={
     var d=S.dr,u=S.user,now=Date.now();
     var ex=d.ex.map(function(e){return {n:e.ex,g:e.g,sets:e.sets.filter(function(s){return s.done}).map(function(s){return {kg:+s.kg||0,reps:+s.reps||0,rest:+s.rest||0,done:true}})}}).filter(function(e){return e.sets.length});
     var past=isPast(d)&&validKey(d.date),date=past?d.date:todayKey();
-    DB.logs.push({id:uid(),cid:u.id,ts:past?dateTs(date):now,date:date,name:d.name,pid:d.pid||null,wk:d.wk||null,di:d.di==null?null:d.di,source:d.source,dur:past?Math.max(1,Math.min(600,+d.dur||60)):Math.max(1,Math.round((now-d.startedAt)/60000)),ex:ex,note:(d.note||'').trim()});
+    DB.logs.push({id:uid(),cid:u.id,at:now,ts:past?dateTs(date):now,date:date,name:d.name,pid:d.pid||null,wk:d.wk||null,di:d.di==null?null:d.di,source:d.source,dur:past?Math.max(1,Math.min(600,+d.dur||60)):Math.max(1,Math.round((now-d.startedAt)/60000)),ex:ex,note:(d.note||'').trim()});
     if(S.sheet.tpl){DB.templates.push({id:uid(),cid:u.id,name:d.name==='My workout'?'My workout '+(tplsOf(u.id).length+1):d.name,ex:ex.map(function(e){return {ex:e.n,g:e.g,sets:e.sets.length,reps:String(e.sets[e.sets.length-1].reps)}})})}
     delete DB.drafts[u.id];delete DB.live[u.id];save();S.dr=null;S.rest=null;S.sub=null;S.tab='history';closeSheet();toast(past?'Workout saved for '+fmtDay(date):'Workout saved. Nice work!');render()}
 };
@@ -2123,7 +2161,7 @@ function safeToRender(){
   return !S.sub||S.sub.n==='client';
 }
 function poll(){
-  if(!NET.tok||!S.user||NET.busy||NET.dirty||document.visibilityState!=='visible')return;
+  if(!NET.tok||!S.user||NET.busy||NET.dirty||(document.visibilityState!=='visible'&&S.user.role!=='admin'))return;
   var role=S.user.role,uid=S.user.id;
   api('fw_poll',{p_token:NET.tok,p_since:NET.since}).then(function(r){
     if(!NET.tok||NET.dirty||NET.busy||!S.user||S.user.id!==uid)return;
@@ -2135,7 +2173,9 @@ function poll(){
       S.user=userBy(uid)||S.user;
       var s2=snapOf();NET.snap.users=s2.users;NET.snap.live=s2.live;
       changed=before!==JSON.stringify([DB.users,DB.live]);
+      var known={};DB.logs.forEach(function(l){known[l.id]=1});var incoming=(r.logs||[]).filter(function(l){return !known[l.id]});
       if(mergeLogs(r.logs)&&(r.logs||[]).length)changed=true;
+      if(incoming.length)ntfAlert(incoming);
       NET.since=(r.now||Date.now())-10000;
     } else {
       var me=r.me;if(!me)return;
@@ -2146,7 +2186,7 @@ function poll(){
       var s3=snapOf();NET.snap.users=s3.users;NET.snap.programs=s3.programs;
       changed=before2!==JSON.stringify([u,DB.programs]);
     }
-    if(changed){cacheWrite();if(safeToRender())render()}
+    if(changed){cacheWrite();if(safeToRender()&&document.visibilityState==='visible')render()}
   }).catch(function(e){
     if(e.code==='auth'||e.code==='paused'||e.code==='must_change'){cloudLogout(e.code==='paused'?'Your access is paused. Please contact your trainer.':'Please log in again.',true);return}
     if(!e.http){NET.off=true;syncUi()}
